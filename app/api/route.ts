@@ -53,7 +53,7 @@ export async function GET(r: NextRequest) {
       return new Response(image.stream, {
         headers: {
           "Content-Type": "image/" + ext,
-          "Cache-Control": "private, no-store",
+          "Cache-Control": "private, max-age=31536000, immutable",
           "Content-Disposition":
             (q.has("download") ? "attachment" : "inline") +
             '; filename="Lumen-' +
@@ -89,6 +89,7 @@ export async function POST(r: NextRequest) {
     if (b.op === "logout") {
       const res = json({});
       res.cookies.delete("lumen");
+      res.headers.set("Clear-Site-Data", '"cache"');
       return res;
     }
     authorize(r);
@@ -135,9 +136,22 @@ export async function POST(r: NextRequest) {
       if (s.photos.some((p) => p.path === path)) return json(s);
       const raw = await bytes(path),
         hash = digest(raw);
-      if (s.deleted.includes(hash) || s.photos.some((p) => p.hash === hash)) {
+      if (s.photos.some((p) => p.hash === hash)) {
         await remove([path]);
-        throw new Problem("该照片已存在或曾被永久删除", 422);
+        return json({ error: "该照片已在相册中", code: "DUPLICATE" }, 422);
+      }
+      if (s.deleted.includes(hash)) {
+        if (b.force !== true) {
+          await remove([path]);
+          return json(
+            {
+              error: "该照片曾被永久删除，是否重新上传？",
+              code: "PREVIOUSLY_DELETED",
+            },
+            422,
+          );
+        }
+        s.deleted = s.deleted.filter((x) => x !== hash);
       }
       const img = sharp(raw, { limitInputPixels: 60000000 });
       let meta, small;
@@ -163,9 +177,11 @@ export async function POST(r: NextRequest) {
       const thumb = "lumen/gallery/thumbnails/" + id + ".webp";
       if (!(await read(thumb))) await write(thumb, small, "image/webp");
       const parent = s.photos.find((x) => x.id === b.parent);
-      const members = s.photos
-        .filter((x) => Array.isArray(b.members) && b.members.includes(x.id))
-        .map((x) => x.id);
+      const members = Array.isArray(b.members)
+        ? [...new Set<string>(b.members)].filter((id) =>
+            s.photos.some((x) => x.id === id),
+          )
+        : [];
       s.photos.unshift({
         id,
         path,
@@ -179,13 +195,13 @@ export async function POST(r: NextRequest) {
         parent: parent?.id,
         series: parent?.series || String(b.series || id).slice(0, 64),
         members,
-        width: meta.width,
-        height: meta.height,
+        width: meta.autoOrient.width,
+        height: meta.autoOrient.height,
       });
     } else {
       if (b.revision !== s.revision)
         throw new Problem("图库已更新，请核对后重试", 409);
-      change(s, b);
+      if (change(s, b) === false) return json(s);
     }
     await save(doc);
     if (b.op === "purge") {

@@ -38,3 +38,70 @@ test("stale write cannot replace a newer revision", async () => {
   await assert.rejects(save(b));
   assert.equal((await load()).state.revision, 1);
 });
+test("meta trims, deduplicates and validates atomically", () => {
+  const s = fixture(),
+    edit = (meta: object, ids = ["1"]) => change(s, { op: "meta", ids, meta });
+  edit({
+    title: " 相片 ",
+    note: "雨天",
+    series: "街景",
+    tags: [" A", "A", " B "],
+  });
+  const p = s.photos[0];
+  assert.deepEqual(
+    [p.title, p.note, p.series, p.tags],
+    ["相片", "雨天", "街景", ["A", "B"]],
+  );
+  for (const meta of [
+    { title: " " },
+    { title: "a".repeat(121) },
+    { note: "x".repeat(1001) },
+    { series: "x".repeat(65) },
+    { tags: [1] },
+    { tags: ["x".repeat(25)] },
+    { tags: Array.from({ length: 13 }, (_, i) => String(i)) },
+    { title: "覆盖", tags: null },
+  ])
+    assert.throws(() => edit(meta));
+  assert.equal(p.title, "相片");
+  assert.throws(() => edit({ title: "x" }, ["1", "2"]));
+  change(s, { op: "trash", ids: ["1"] });
+  assert.throws(() => edit({ title: "x" }));
+});
+test("profile timestamps changes only, protects look, caps history", () => {
+  const s = fixture(),
+    save = (style: string) =>
+      change(s, { op: "profile", ids: [], profile: { look: "1", style } });
+  save("风格");
+  save("风格");
+  assert.equal(s.history.length, 1);
+  assert.ok(Date.parse(s.history[0].savedAt!));
+  assert.throws(() => change(s, { op: "trash", ids: ["1"] }));
+  for (let i = 0; i < 35; i++) save(String(i));
+  assert.equal(s.history.length, 30);
+  assert.equal(s.history[0].style, "33");
+});
+test("templates fit every canvas and keep all slots", async () => {
+  const { templates, geometry } = await import("../lib/collage");
+  for (let n = 2; n <= 9; n++)
+    for (const template of templates(n))
+      for (const ratio of ["4:5", "3:4", "1:1", "16:9", "2:1"]) {
+        const { width, height, cells } = geometry(n, {
+          template,
+          ratio,
+          gap: 48,
+          radius: 32,
+          color: "#fff",
+        });
+        assert.equal(cells.length, n);
+        for (const c of cells)
+          assert(
+            c.w > 0 &&
+              c.h > 0 &&
+              c.x >= 0 &&
+              c.y >= 0 &&
+              c.x + c.w <= width &&
+              c.y + c.h <= height,
+          );
+      }
+});
