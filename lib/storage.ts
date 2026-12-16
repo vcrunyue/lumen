@@ -1,4 +1,4 @@
-import { put, get, del } from "@vercel/blob";
+import { put, get, del, head, BlobNotFoundError } from "@vercel/blob";
 import { empty, Problem, type Album } from "./model";
 import { createHash } from "node:crypto";
 export const mock =
@@ -44,9 +44,18 @@ export async function write(
   });
 }
 export async function load() {
+  // Capture the canonical origin ETag before reading. Compressed JSON responses can have a weak ETag.
+  const metadata = mock
+    ? null
+    : await head(key).catch((e) => {
+        if (e instanceof BlobNotFoundError) return null;
+        throw e;
+      });
   const r = await read(key);
+  if (!mock && Boolean(metadata) !== Boolean(r))
+    throw new Problem("图库已更新，请重试", 409);
   const state: Album = r ? await new Response(r.stream).json() : empty();
-  return { state, etag: r?.etag };
+  return { state, etag: metadata?.etag ?? r?.etag };
 }
 export async function save({ state, etag }: Awaited<ReturnType<typeof load>>) {
   state.revision++;
