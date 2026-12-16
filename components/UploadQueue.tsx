@@ -4,6 +4,7 @@ import { send } from "../lib/upload";
 import type { Studio } from "./useAlbum";
 type Job = {
   file: File;
+  inspiration?: import("../lib/model").Kind;
   original: boolean;
   status: string;
   force?: boolean;
@@ -21,6 +22,10 @@ export function UploadQueue({ a }: { a: Studio }) {
     const batch = Array.from(files, (file) => ({
       file,
       original: latest.current.profile,
+      inspiration:
+        !latest.current.profile && latest.current.section === 2
+          ? latest.current.category || ("场景" as const)
+          : undefined,
       status: "等待",
     }));
     set((prev) => [...prev.filter((j) => j.status !== "完成"), ...batch]);
@@ -32,7 +37,11 @@ export function UploadQueue({ a }: { a: Studio }) {
     function patch(data: Partial<Job>) {
       set((prev) => prev.map((j) => (j === job ? { ...j, ...data } : j)));
     }
-    send(job.file, { original: job.original, force: job.force })
+    send(job.file, {
+      original: job.original,
+      inspiration: job.inspiration,
+      force: job.force,
+    })
       .then((s) => {
         const state = latest.current;
         state.accept(s);
@@ -57,6 +66,7 @@ export function UploadQueue({ a }: { a: Studio }) {
   useEffect(() => {
     let depth = 0;
     function onDrag(e: DragEvent) {
+      if (latest.current.section === 1 && !latest.current.profile) return;
       if (!e.dataTransfer?.types.includes("Files") && e.type !== "dragleave")
         return;
       e.preventDefault();
@@ -96,7 +106,11 @@ export function UploadQueue({ a }: { a: Studio }) {
       {drag && (
         <div className="drop">
           <UploadCloud />
-          {a.profile ? "松手添加到本人原照" : "松手上传至作品集"}
+          {a.profile
+            ? "松手添加到本人原照"
+            : a.section === 2
+              ? "松手添加到灵感库"
+              : "松手上传至作品集"}
         </div>
       )}
       {!!jobs.length && (

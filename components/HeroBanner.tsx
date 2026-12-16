@@ -18,19 +18,8 @@ export function HeroBanner({ a }: { a: Studio }) {
         </button>
       )}
       <div className="identity">
-        <small>PORTRAIT ARCHIVE</small>
         <div className="row">
           <h1>我的形象</h1>
-          {!mini && (
-            <div className="tags">
-              {a.album?.profile.style
-                .split(/[、，·,]/)
-                .filter(Boolean)
-                .map((t, i) => (
-                  <span key={i}>{t}</span>
-                ))}
-            </div>
-          )}
         </div>
         <p>
           作品 {a.works.length}　收藏 {a.groups[1].length}　原照{" "}

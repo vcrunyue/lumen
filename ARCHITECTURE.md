@@ -13,3 +13,11 @@ Next.js App Router 在 Vercel 托管登录页面、相册与同源 /api。固定
 照片可选字段 note 和 tags 用于搜索，meta 写入需要单个有效 ID 和 revision。profile 忽略重复提交，历史版本包含可选的 savedAt，最多保留 30 条。旧相册无需转换。拼图按传入顺序保存成员，新精修版本通过 parent 关联原图。上传遇到已删除记录时，网页需用户手动确认后另发 force 请求，脚本继续跳过删除记录。
 
 图片响应按 UUID 在浏览器私有缓存一年，JSON 禁止缓存，退出时请求清理浏览器缓存。网页端修图和拼图使用 Canvas，预览与导出共用渲染参数。上传队列逐张执行，避免同时写入单个索引。
+
+## 创作链路
+
+相册的可选 collections、seriesNames 和 inspirations 不改变旧 photos、profile、history 的含义。作品集仅通过 collection 关联。hiddenHistory 仅控制历史展示。创作素材写在 lumen/inspirations/images 和 thumbnails，沿用鉴权和回收站。
+
+为小规模场景把对话轮次、任务、认领和上次在线时间合并在单独的私有 lumen/creations/jobs/index.json，thread 串联对话，parent 串联版本。一次 ETag 条件写入即可同步变更队列与对话。网页使用 Cookie 执行 studio 的 list、submit、cancel、retry、forget。助手使用单独 Bearer 认领，再凭本次任务令牌取指定素材和报告状态，不能操作相册管理接口。同步令牌不能调度。只缓存空闲标记，队列写入后失效，认领读取最新状态。助手空闲约 45 秒轮询，空闲心跳约每小时写入，网页显示最后联系时间，不能实时判断意外关机。
+
+助手串行处理，每次一个随机临时目录。最多取六张本人原照交给模型按角度参考，定妆只取明确设置的 look。Codex 使用临时会话、只读沙箱，忽略用户配置与规则，关闭 shell、网页搜索、插件和应用。仅处理本次 thread 下唯一的生成 PNG。状态不明时不重跑。可确认的结果先落盘，再上传并用 creation 关联，重传前复用结果，任务完成后清除临时图片。Codex 自身历史和用户导出独立管理。

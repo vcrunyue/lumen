@@ -43,7 +43,7 @@ export async function write(
     ifMatch: etag,
   });
 }
-export async function load(forWrite = true) {
+export async function documentAt<T>(key: string, initial: T, forWrite = true) {
   // Capture the canonical origin ETag before reading. Compressed JSON responses can have a weak ETag.
   const metadata =
     mock || !forWrite
@@ -55,9 +55,11 @@ export async function load(forWrite = true) {
   const r = await read(key);
   if (forWrite && !mock && Boolean(metadata) !== Boolean(r))
     throw new Problem("图库已更新，请重试", 409);
-  const state: Album = r ? await new Response(r.stream).json() : empty();
+  const state: T = r ? await new Response(r.stream).json() : initial;
   return { state, etag: metadata?.etag ?? r?.etag };
 }
+export const load = (forWrite = true) =>
+  documentAt<Album>(key, empty(), forWrite);
 export async function save({ state, etag }: Awaited<ReturnType<typeof load>>) {
   state.revision++;
   try {

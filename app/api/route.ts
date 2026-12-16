@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
-import { authorize, login, sync } from "../../lib/auth";
-import { change, Problem } from "../../lib/model";
+import { authorize, login, sync, worker } from "../../lib/auth";
+import { activeJob, studioCommand } from "../../lib/jobs";
+import { change, Problem, kinds } from "../../lib/model";
 import {
   mock,
   read,
@@ -40,11 +41,17 @@ const error = (e: unknown) => {
 };
 export async function GET(r: NextRequest) {
   try {
-    authorize(r);
     const q = r.nextUrl.searchParams;
+    if (worker(r)) {
+      const j = await activeJob(r.headers.get("x-job"));
+      if (!q.get("id") || !j.inputs?.includes(q.get("id")!))
+        throw new Problem("无权读取", 403);
+    } else authorize(r);
     const { state } = await load(false);
     if (q.has("id")) {
-      const p = state.photos.find((x) => x.id === q.get("id"));
+      const p = state.photos
+        .concat(state.inspirations || [])
+        .find((x) => x.id === q.get("id") && (!worker(r) || !x.deleted));
       if (!p) throw new Problem("照片不存在", 404);
       const thumb = q.has("thumb");
       const image = await read(thumb ? p.thumb : p.path);
@@ -73,10 +80,11 @@ export async function POST(r: NextRequest) {
   try {
     if (r.headers.get("x-lumen") !== "1") throw new Problem("无效请求", 403);
     if (mock && r.nextUrl.searchParams.has("stage")) {
-      authorize(r);
+      if (worker(r)) await activeJob(r.headers.get("x-job"));
+      else authorize(r);
       const path = r.nextUrl.searchParams.get("stage")!;
       if (
-        !/^lumen\/(profile\/originals|gallery\/photos)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
+        !/^lumen\/(profile\/originals|gallery\/photos|inspirations\/images)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
           path,
         )
       )
@@ -92,15 +100,47 @@ export async function POST(r: NextRequest) {
       res.headers.set("Clear-Site-Data", '"cache"');
       return res;
     }
-    authorize(r);
-    if (sync(r) && ["trash", "purge", "restore"].includes(b.op))
+    const machine = worker(r),
+      token = r.headers.get("x-job");
+    if (!machine) authorize(r);
+    if (b.op === "studio") {
+      if (sync(r)) throw new Problem("请在创作室操作", 403);
+      return json(await studioCommand(b, machine, token));
+    }
+    const job = machine ? await activeJob(token) : undefined;
+    if (
+      machine &&
+      (!["ticket", "add"].includes(b.op) ||
+        b.original ||
+        b.inspiration ||
+        b.force ||
+        job?.status !== "upload")
+    )
+      throw new Problem("无权操作", 403);
+    if (b.inspiration && !kinds.includes(b.inspiration))
+      throw new Problem("无效分类");
+    if (
+      sync(r) &&
+      [
+        "trash",
+        "purge",
+        "restore",
+        "dropCollection",
+        "forgetVersions",
+        "forgetProfile",
+      ].includes(b.op)
+    )
       throw new Problem("请在图库操作", 403);
     if (b.op === "ticket") {
       if (!types.includes(b.type))
         throw new Problem("请使用 JPEG、PNG 或 WebP");
       const path =
         "lumen/" +
-        (b.original ? "profile/originals/" : "gallery/photos/") +
+        (b.inspiration
+          ? "inspirations/images/"
+          : b.original
+            ? "profile/originals/"
+            : "gallery/photos/") +
         randomUUID() +
         "." +
         b.type.slice(6);
@@ -128,15 +168,27 @@ export async function POST(r: NextRequest) {
     if (b.op === "add") {
       const path = String(b.path);
       if (
-        !/^lumen\/(profile\/originals|gallery\/photos)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
+        !/^lumen\/(profile\/originals|gallery\/photos|inspirations\/images)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
           path,
         )
       )
         throw new Problem("文件路径无效");
-      if (s.photos.some((p) => p.path === path)) return json(s);
+      const inspiration = path.includes("/inspirations/");
+      if (
+        inspiration !== !!b.inspiration ||
+        (machine && !path.startsWith("lumen/gallery/photos/"))
+      )
+        throw new Problem("路径分类有误");
+      const rows = inspiration ? (s.inspirations ??= []) : s.photos;
+      const existing = job && s.photos.find((p) => p.creation === job.id);
+      if (existing) return json({ id: existing.id });
+      if (rows.some((p) => p.path === path)) {
+        if (machine) throw new Problem("重复文件");
+        return json(s);
+      }
       const raw = await bytes(path),
         hash = digest(raw);
-      if (s.photos.some((p) => p.hash === hash)) {
+      if (s.photos.concat(s.inspirations || []).some((p) => p.hash === hash)) {
         await remove([path]);
         return json({ error: "该照片已在相册中", code: "DUPLICATE" }, 422);
       }
@@ -174,15 +226,25 @@ export async function POST(r: NextRequest) {
         throw new Problem("照片格式或大小不支持");
       }
       const id = path.split("/").pop()!.split(".")[0];
-      const thumb = "lumen/gallery/thumbnails/" + id + ".webp";
+      const thumb =
+        (inspiration
+          ? "lumen/inspirations/thumbnails/"
+          : "lumen/gallery/thumbnails/") +
+        id +
+        ".webp";
       if (!(await read(thumb))) await write(thumb, small, "image/webp");
-      const parent = s.photos.find((x) => x.id === b.parent);
+      const parent = s.photos.find(
+        (x) => x.id === (job ? job.parent : b.parent),
+      );
       const members = Array.isArray(b.members)
         ? [...new Set<string>(b.members)].filter((id) =>
             s.photos.some((x) => x.id === id),
           )
         : [];
-      s.photos.unshift({
+      rows.unshift({
+        inspiration: b.inspiration,
+        creation: job?.id,
+        collection: parent?.collection,
         id,
         path,
         thumb,
@@ -193,7 +255,8 @@ export async function POST(r: NextRequest) {
         favorite: !!b.favorite,
         deleted: false,
         parent: parent?.id,
-        series: parent?.series || String(b.series || id).slice(0, 64),
+        series:
+          parent?.series || String(job?.thread || b.series || id).slice(0, 64),
         members,
         width: meta.autoOrient.width,
         height: meta.autoOrient.height,
@@ -204,6 +267,7 @@ export async function POST(r: NextRequest) {
       if (change(s, b) === false) return json(s);
     }
     await save(doc);
+    if (job) return json({ id: s.photos[0].id });
     if (b.op === "purge") {
       await clean();
       return json((await load()).state);

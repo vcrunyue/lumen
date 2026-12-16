@@ -25,7 +25,8 @@ const count = async (n) =>
     (n) => document.querySelectorAll("article").length === n,
     n,
   );
-const upload = async (files) => $("input[type=file]").setInputFiles(files);
+const upload = async (files) =>
+  $("input[type=file][multiple]").setInputFiles(files);
 const snap = async (name) =>
   page.screenshot({ path: ".next/qa/" + name + ".png" });
 const noOverflow = async () =>
@@ -216,7 +217,7 @@ try {
   await click("全部");
   await click("管理形象");
   await upload([pics[4]]);
-  await $(".corner").waitFor();
+  await btn("删除原照").waitFor();
   await $(".looks button").nth(1).click();
   await page.getByLabel("审美风格").fill("光影");
   await click("保存资料");
@@ -225,7 +226,7 @@ try {
   await page.getByLabel("审美风格").fill("午后");
   await click("保存资料");
   await click("管理形象");
-  await $("summary").click();
+  await $("summary:visible").click();
   page.once("dialog", (d) => d.accept());
   await click("恢复此版本");
   assert.equal(await page.getByLabel("审美风格").inputValue(), "光影");
@@ -235,9 +236,19 @@ try {
   );
   await click("保存资料");
   await click("管理形象");
+  await $("summary:visible").click();
+  const old = await state();
+  await page.getByLabel("选择历史").first().check();
+  page.once("dialog", (d) => d.accept());
+  await click("删除所选历史 · 1");
+  await page.waitForFunction(
+    (n) => document.querySelectorAll('[aria-label="选择历史"]').length === n,
+    old.history.length - 1,
+  );
+  assert.deepEqual((await state()).profile, old.profile);
   await click("删除原照");
   await click("确认删除");
-  await $(".corner").waitFor({ state: "hidden" });
+  await btn("删除原照").waitFor({ state: "hidden" });
   await click("关闭形象");
   await click("回收站 1");
   await $(".badges").getByText("本人原照").waitFor();
@@ -317,6 +328,55 @@ try {
   await dispatch("touchEnd", []);
   await viewer.getByText("2 / 8").waitFor();
   await click("关闭大图");
+  await click("新建作品集");
+  await page.getByLabel("作品集名称").fill("夏季");
+  await click("保存名称");
+  await btn("夏季 · 0").waitFor();
+  await click("作品菜单");
+  await click("夏季");
+  await click("夏季 · 1");
+  await count(1);
+  await click("管理作品集");
+  page.once("dialog", (d) => d.accept());
+  await click("删除作品集");
+  await count(8);
+  assert.equal(await $("header img,.hero .tag").count(), 0);
+  await click("灵感库");
+  await click("服饰");
+  await upload([
+    {
+      ...pics[0],
+      buffer: await sharp("public/hills.svg").resize(400, 600).png().toBuffer(),
+    },
+  ]);
+  await count(1);
+  await waitSaved();
+  assert.equal((await state()).inspirations[0].inspiration, "服饰");
+  await noOverflow();
+  await click("作品菜单");
+  await click("用于创作");
+  await $(".levels summary").click();
+  await $(".levels").getByText("90%").waitFor();
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1024, 768],
+    [1440, 960],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await noOverflow();
+    await snap("room" + width);
+  }
+  await page.getByLabel("创作描述").fill("测试写真");
+  await click("生成写真");
+  await click("取消", $(".jobState"));
+  await $(".turn").getByText("已取消").waitFor();
+  await $(".sessions summary").click();
+  await page.getByLabel("选择对话").check();
+  page.once("dialog", (d) => d.accept());
+  await click("删除对话");
+  await $(".sessions").waitFor({ state: "hidden" });
+  assert.equal((await state()).photos.length, 9);
   await click("退出");
   await $("[name=user]").waitFor();
   assert.equal(

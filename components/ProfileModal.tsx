@@ -4,6 +4,7 @@ import { url } from "../lib/media";
 import type { Profile } from "../lib/model";
 import { useKeys, type Studio } from "./useAlbum";
 export function ProfileModal({ a }: { a: Studio }) {
+  const [checked, mark] = useState<string[]>([]);
   const s = a.album!,
     [form, set] = useState(s.profile);
   const dirty = (["look", "style", "notes", "protect"] as const).some(
@@ -16,7 +17,7 @@ export function ProfileModal({ a }: { a: Studio }) {
     (e) => {
       if (e.key === "Escape") close();
     },
-    !a.viewer && !a.ask && !a.editor,
+    !a.viewer && !a.menu && !a.ask && !a.editor,
   );
   function restore(h: Profile) {
     if (h.look && !a.works.some((p) => p.id === h.look)) {
@@ -54,6 +55,13 @@ export function ProfileModal({ a }: { a: Studio }) {
             <div key={p.id}>
               <button onClick={() => a.open(p, a.originals)}>
                 <img src={url(p)} alt={p.title} />
+              </button>
+              <button
+                className="corner sourceMenu"
+                aria-label="原照菜单"
+                onClick={() => a.options(p)}
+              >
+                •••
               </button>
               <button
                 className="corner"
@@ -98,10 +106,36 @@ export function ProfileModal({ a }: { a: Studio }) {
         ))}
         <details>
           <summary>历史版本 · {s.history.length}</summary>
+          {checked.length > 0 && (
+            <button
+              className="danger"
+              onClick={async () => {
+                if (
+                  confirm("删除所选历史配置？当前形象和照片会保留。") &&
+                  (await a.update({ op: "forgetProfile", ids: checked }))
+                )
+                  mark([]);
+              }}
+            >
+              删除所选历史 · {checked.length}
+            </button>
+          )}
           {s.history.map((h, i) => {
             const look = a.byId(h.look);
             return (
               <div className="history row" key={i}>
+                <input
+                  type="checkbox"
+                  aria-label="选择历史"
+                  checked={checked.includes(String(i))}
+                  onChange={(e) =>
+                    mark(
+                      e.target.checked
+                        ? [...checked, String(i)]
+                        : checked.filter((x) => x !== String(i)),
+                    )
+                  }
+                />
                 {look && <img alt="" src={url(look)} />}
                 <div>
                   {h.savedAt

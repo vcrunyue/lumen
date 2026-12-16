@@ -105,3 +105,52 @@ test("templates fit every canvas and keep all slots", async () => {
           );
       }
 });
+import { submit, command, type Queue } from "../lib/creation";
+test("collections and hidden history preserve photos, versions and stable series", () => {
+  const a = fixture();
+  a.photos[1].series = "group";
+  change(a, { op: "newCollection", ids: [], name: "冬" });
+  const collection = a.collections![0].id;
+  change(a, { op: "renameCollection", ids: [], collection, name: "秋" });
+  assert.equal(a.collections![0].name, "秋");
+  change(a, { op: "move", ids: ["1", "2"], collection });
+  change(a, { op: "cover", ids: ["2"], collection });
+  assert.equal(a.collections![0].cover, "2");
+  change(a, { op: "seriesName", ids: ["2"], name: "街景" });
+  change(a, { op: "dropCollection", ids: [], collection });
+  change(a, { op: "forgetVersions", ids: ["1", "2"] });
+  assert.equal(a.photos.length, 2);
+  assert.ok(a.photos.every((p) => p.hiddenHistory && !p.collection));
+  assert.equal(a.photos[1].parent, "1");
+  assert.equal(a.seriesNames?.group, "街景");
+  change(a, { op: "profile", profile: { look: "1" }, ids: [] });
+  change(a, { op: "forgetProfile", ids: ["0"] });
+  assert.equal(a.profile.look, "1");
+  assert.throws(() => change(a, { op: "trash", ids: ["1"] }));
+});
+test("references and jobs stay independent from the gallery", () => {
+  const a = fixture(),
+    q: Queue = { jobs: [], paused: false, seen: 0 };
+  a.photos[0].original = true;
+  a.inspirations = [{ ...a.photos[1], id: "r", inspiration: "服饰" }];
+  const request = {
+    prompt: "",
+    refs: ["", "r", ""],
+    strength: [45, 75, 90, 70],
+    total: 3,
+  };
+  assert.throws(() => change(a, { op: "move", ids: ["r"] }));
+  assert.throws(() => submit(q, a, { ...request, total: 5 }));
+  assert.throws(() =>
+    submit(q, a, { ...request, strength: [45, 75, 101, 70] }),
+  );
+  const thread = submit(q, a, request);
+  assert.equal(q.jobs.length, 3);
+  assert.throws(() => command(q, "forget", [thread]));
+  for (const j of q.jobs) command(q, "cancel", [j.id]);
+  command(q, "forget", [thread]);
+  assert.equal(q.jobs.length, 0);
+  change(a, { op: "trash", ids: ["r"] });
+  assert.throws(() => submit(q, a, request));
+  assert.equal(a.photos.length, 2);
+});

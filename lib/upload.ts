@@ -16,6 +16,7 @@ export async function api(body?: object) {
   return data;
 }
 export type Options = {
+  inspiration?: import("./model").Kind;
   original?: boolean;
   members?: string[];
   parent?: string;
@@ -44,6 +45,7 @@ export async function send(
   const { path, mock, token } = await api({
     op: "ticket",
     type: file.type,
+    inspiration: opts.inspiration,
     original,
   });
   if (mock) {
@@ -60,6 +62,7 @@ export async function send(
       return await api({
         op: "add",
         path,
+        inspiration: opts.inspiration,
         parent,
         series,
         force,

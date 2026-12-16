@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { api, send, type Options } from "../lib/upload";
 import type { Album, Photo, Change } from "../lib/model";
+import { kinds, type Kind } from "../lib/model";
 import { download } from "../lib/media";
 export function useKeys(fn: (e: KeyboardEvent) => void, enabled = true) {
   const handler = useRef(fn);
@@ -26,6 +27,24 @@ export function useKeys(fn: (e: KeyboardEvent) => void, enabled = true) {
 }
 export type Studio = ReturnType<typeof useAlbum>;
 export function useAlbum() {
+  const [section, show] = useState(0),
+    [folder, choose] = useState(""),
+    [category, categorize] = useState<Kind | "">(""),
+    [reference, pick] = useState<Photo>(),
+    [menu, options] = useState<Photo>(),
+    [moving, moveTo] = useState(false);
+  function navigate(i: number) {
+    show(i);
+    switchTab(0);
+    choose("");
+    search("");
+    window.scrollTo(0, 0);
+  }
+  function usePhoto(p: Photo) {
+    pick(p);
+    navigate(1);
+    view(undefined);
+  }
   const [album, set] = useState<Album | null>(),
     [message, tell] = useState(""),
     [query, search] = useState(""),
@@ -35,7 +54,11 @@ export function useAlbum() {
     [stack, group] = useState(false),
     [selection, select] = useState<string[] | null>(null),
     [profile, manage] = useState(false),
-    [viewer, view] = useState<{ id: string; ids: string[] }>(),
+    [viewer, view] = useState<{
+      id: string;
+      ids: string[];
+      compare?: boolean;
+    }>(),
     [editor, edit] = useState<Photo>(),
     [collage, compose] = useState<Photo[]>(),
     [ask, confirm] = useState<Photo[]>(),
@@ -75,9 +98,23 @@ export function useAlbum() {
     }
   }, [message]);
   useEffect(() => {
-    if (viewer && !album?.photos.some(p=>p.id===viewer.id)) view(undefined);
+    if (
+      viewer &&
+      !album?.photos
+        .concat(album.inspirations || [])
+        .some((p) => p.id === viewer.id)
+    )
+      view(undefined);
   }, [album, viewer]);
-  const modal = !!(viewer || profile || editor || collage || ask);
+  const modal = !!(
+    viewer ||
+    profile ||
+    editor ||
+    collage ||
+    menu ||
+    moving ||
+    ask
+  );
   useEffect(() => {
     document.body.style.overflow = modal ? "hidden" : "";
     return () => {
@@ -92,13 +129,23 @@ export function useAlbum() {
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
   }, [album, modal, selection, load]);
-  const photos = [...(album?.photos || [])].sort(
-      (a, b) => Date.parse(b.at) - Date.parse(a.at),
-    ),
-    works = photos.filter((p) => !p.deleted && !p.original),
+  const photos = [
+      ...(album?.photos || []),
+      ...(album?.inspirations || []),
+    ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+    works = photos.filter((p) => !p.deleted && !p.original && !p.inspiration),
     originals = photos.filter((p) => !p.deleted && p.original),
     favorites = works.filter((p) => p.favorite),
-    groups = [works, favorites, photos.filter((p) => p.deleted)];
+    inspirations = photos.filter((p) => !p.deleted && p.inspiration),
+    catalog =
+      section === 2
+        ? inspirations.filter((p) => !category || category === p.inspiration)
+        : works.filter((p) => !folder || (p.collection || "none") === folder),
+    groups = [
+      catalog,
+      catalog.filter((p) => p.favorite),
+      photos.filter((p) => p.deleted && !!p.inspiration === (section === 2)),
+    ];
   const cover =
     works.find((p) => p.id === album?.profile.look) ||
     favorites[0] ||
@@ -107,7 +154,13 @@ export function useAlbum() {
   const list = groups[tab].filter(
     (p) =>
       (tab || !type || (type === 1 ? p.parent : p.members?.length)) &&
-      [p.title, p.note, p.series, ...(p.tags || [])]
+      [
+        p.title,
+        p.note,
+        p.series,
+        album?.seriesNames?.[p.series || ""],
+        ...(p.tags || []),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -124,8 +177,7 @@ export function useAlbum() {
     select(null);
   }
   function home() {
-    switchTab(0);
-    search("");
+    navigate(0);
     sort(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -158,11 +210,13 @@ export function useAlbum() {
       select(null);
       tell(
         restore
-          ? items.every((p) => p.original)
-            ? "已恢复至管理形象 · 本人原照"
-            : items.every((p) => !p.original)
-              ? "已恢复至作品集"
-              : "已恢复至作品集和本人原照"
+          ? items.every((p) => p.inspiration)
+            ? "已恢复至灵感库"
+            : items.every((p) => p.original)
+              ? "已恢复至管理形象 · 本人原照"
+              : items.every((p) => !p.original)
+                ? "已恢复至作品集"
+                : "已恢复至作品集和本人原照"
           : op === "purge"
             ? "已永久删除"
             : "已移入回收站",
@@ -198,6 +252,11 @@ export function useAlbum() {
       confirm(undefined);
       return;
     }
+    if (e.key === "Escape" && (menu || moving)) {
+      options(undefined);
+      moveTo(false);
+      return;
+    }
     if (modal) return;
     if (e.key === "/") {
       e.preventDefault();
@@ -206,6 +265,20 @@ export function useAlbum() {
     if (e.key === "Escape") select(null);
   });
   return {
+    section,
+    navigate,
+    folder,
+    choose,
+    category,
+    categorize,
+    reference,
+    pick,
+    usePhoto,
+    menu,
+    options,
+    moving,
+    moveTo,
+    inspirations,
     album,
     message,
     tell,

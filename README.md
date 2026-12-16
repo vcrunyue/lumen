@@ -1,4 +1,8 @@
-# Lumen 3
+# Lumen 4
+
+作品馆管理照片、作品集与版本。创作室接受场景、服饰、动作三类参考或文字描述，上传的外部图片独立进入灵感库。独立服饰默认 90% 指导强度。每次默认生成一张，多张需确认。选择「从这版改」可从旧版本分支。删除对话、移除版本历史或删除作品集均保留照片。
+
+网站可独立浏览。生成请求保存在云端，需已登录 Codex 的 Windows 电脑运行助手，使用现有账号生图额度。Windows 下在仓库运行 `powershell -NoProfile -File scripts/assistant.ps1 status` 查看运行状态。将 status 换成 pause、resume、stop、start、enable 或 disable 可暂停、恢复、退出、启动、开启或关闭登录自启。暂停和退出会等待当前任务结束。详见 DEPLOYMENT.md。
 
 个人写真馆，Next.js、TypeScript、Tailwind、Motion 与私有 Vercel Blob。正式入口 https://lumen.vcrunyue.top 。
 

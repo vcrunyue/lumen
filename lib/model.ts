@@ -1,5 +1,12 @@
+export const kinds = ["场景", "服饰", "动作"] as const;
+export type Kind = (typeof kinds)[number];
+export type Collection = { id: string; name: string; cover?: string };
 export type Photo = {
   id: string;
+  inspiration?: Kind;
+  collection?: string;
+  hiddenHistory?: boolean;
+  creation?: string;
   note?: string;
   tags?: string[];
   title: string;
@@ -24,6 +31,9 @@ export type Profile = {
   look: string;
 };
 export type Album = {
+  collections?: Collection[];
+  seriesNames?: Record<string, string>;
+  inspirations?: Photo[];
   revision: number;
   photos: Photo[];
   profile: Profile;
@@ -53,17 +63,81 @@ export class Problem extends Error {
   }
 }
 export type Change = {
+  collection?: string;
+  name?: string;
   op: string;
   ids: string[];
   meta?: Partial<Pick<Photo, "title" | "note" | "tags" | "series">>;
   profile?: Partial<Profile>;
 };
-export function change(s: Album, { op, ids, profile, meta }: Change) {
+export function change(
+  s: Album,
+  { op, ids, profile, meta, collection, name }: Change,
+) {
   if (!Array.isArray(ids) || new Set(ids).size !== ids.length)
     throw new Problem("选择无效");
-  const rows = ids.map((id) => s.photos.find((p) => p.id === id));
+  const title = () => {
+    if (typeof name !== "string" || !name.trim() || name.length > 64)
+      throw new Problem("名称需为 1–64 个字符");
+    return name.trim();
+  };
+  if (op === "forgetProfile") {
+    if (!ids.length || ids.some((i) => !/^\d+$/.test(i) || !s.history[+i]))
+      throw new Problem("无效历史记录");
+    s.history = s.history.filter((_, i) => !ids.includes(String(i)));
+    return;
+  }
+  const collections = s.collections || [],
+    folder = collections.find((f) => f.id === collection);
+  if (op === "newCollection") {
+    s.collections = [
+      ...collections,
+      { id: crypto.randomUUID(), name: title() },
+    ];
+    return;
+  }
+  if (op === "dropCollection" || op === "renameCollection") {
+    if (!folder) throw new Problem("作品集不存在");
+    if (op === "renameCollection") folder.name = title();
+    else {
+      s.collections = collections.filter((f) => f !== folder);
+      for (const p of s.photos)
+        if (p.collection === collection) delete p.collection;
+    }
+    return;
+  }
+  const all = s.photos.concat(s.inspirations || []);
+  const rows = ids.map((id) => all.find((p) => p.id === id));
   if (rows.some((p) => !p) || (!rows.length && op !== "profile"))
     throw new Problem("照片不存在");
+  if (op === "seriesName") {
+    const key = rows[0]?.series;
+    if (!key || rows.length !== 1) throw new Problem("系列不存在");
+    s.seriesNames = { ...s.seriesNames, [key]: title() };
+    return;
+  }
+  if (op === "move" || op === "cover") {
+    if (
+      (collection && !folder) ||
+      rows.some((x) => x!.deleted || x!.original || x!.inspiration)
+    )
+      throw new Problem("仅支持有效作品");
+    if (op === "cover") {
+      if (!folder || rows.length !== 1 || rows[0]?.collection !== collection)
+        throw new Problem("请先加入作品集");
+      folder.cover = ids[0];
+    } else
+      for (const p of rows as Photo[]) {
+        for (const f of collections)
+          if (f.cover === p.id && f !== folder) delete f.cover;
+        p.collection = folder?.id;
+      }
+    return;
+  }
+  if (op === "forgetVersions") {
+    for (const p of rows as Photo[]) p.hiddenHistory = true;
+    return;
+  }
   if (op === "meta") {
     const p = rows[0];
     if (
@@ -138,6 +212,8 @@ export function change(s: Album, { op, ids, profile, meta }: Change) {
     else if (op === "purge" && p.deleted) {
       if (p.id === s.profile.look) throw new Problem("请先解除定妆关联");
       s.photos = s.photos.filter((x) => x !== p);
+      s.inspirations = s.inspirations?.filter((x) => x !== p);
+      for (const f of collections) if (f.cover === p.id) delete f.cover;
       s.deleted.push(p.hash);
       s.pending.push(p.path, p.thumb);
       s.history = s.history.filter((x) => x.look !== p.id);

@@ -1,5 +1,5 @@
 import { Aperture, Search, Upload, Sun, Moon, LogOut, X } from "lucide-react";
-import { url } from "../lib/media";
+
 import { api } from "../lib/upload";
 import type { Studio } from "./useAlbum";
 export function Header({ a }: { a: Studio }) {
@@ -11,6 +11,19 @@ export function Header({ a }: { a: Studio }) {
           Lumen
         </button>
         {a.album && (
+          <div className="primary row">
+            {["作品馆", "创作室", "灵感库"].map((t, i) => (
+              <button
+                key={t}
+                aria-pressed={a.section === i}
+                onClick={() => a.navigate(i)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+        {a.album && a.section !== 1 && (
           <div className="search row">
             <Search />
             <input
@@ -36,6 +49,7 @@ export function Header({ a }: { a: Studio }) {
           {a.album && (
             <button
               className="solid"
+              hidden={a.section === 1}
               aria-label="上传"
               onClick={() => a.input.current?.click()}
             >
@@ -58,13 +72,6 @@ export function Header({ a }: { a: Studio }) {
           </button>
           {a.album && (
             <>
-              <button
-                aria-label="形象档案"
-                className="avatar"
-                onClick={() => a.manage(true)}
-              >
-                {a.cover ? <img src={url(a.cover)} alt="" /> : "L"}
-              </button>
               <button
                 aria-label="退出"
                 onClick={() =>

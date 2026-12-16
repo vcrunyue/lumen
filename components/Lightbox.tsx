@@ -208,7 +208,11 @@ export function Lightbox({ a }: { a: Studio }) {
       ...a.originals.filter((x) => x.id !== p.id),
     ]),
   ];
-  const [before, compare] = useState(""),
+  const [checked, mark] = useState<string[]>([]),
+    visible = chain.filter((x) => !x.hiddenHistory);
+  const [before, compare] = useState(
+      session.compare ? choices[0]?.id || "" : "",
+    ),
     [info, drawer] = useState(false),
     [rename, editing] = useState(false),
     [title, name] = useState(p.title),
@@ -253,7 +257,7 @@ export function Lightbox({ a }: { a: Studio }) {
         toggle();
         break;
       case "e":
-        if (!p.deleted) a.edit(p);
+        if (!p.deleted && !p.inspiration) a.edit(p);
     }
   }, !a.editor && !a.ask);
   function strip(list: Photo[]) {
@@ -282,6 +286,12 @@ export function Lightbox({ a }: { a: Studio }) {
             value={title}
             onChange={(e) => name(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                editing(false);
+                name(p.title);
+                e.stopPropagation();
+                return;
+              }
               if (e.key === "Enter" && !e.nativeEvent.isComposing)
                 e.currentTarget.blur();
             }}
@@ -397,8 +407,46 @@ export function Lightbox({ a }: { a: Studio }) {
                 {strip(a.resolve(p.members))}
               </>
             )}
-            <h3>版本历史 · {chain.length}</h3>
-            {strip(chain)}
+            {!p.inspiration && (
+              <>
+                <h3>版本历史 · {visible.length}</h3>
+                {strip(visible)}
+                <details>
+                  <summary>管理历史</summary>
+                  {visible.map((x) => (
+                    <label className="row" key={x.id}>
+                      <input
+                        type="checkbox"
+                        checked={checked.includes(x.id)}
+                        onChange={(e) =>
+                          mark(
+                            e.target.checked
+                              ? [...checked, x.id]
+                              : checked.filter((id) => id !== x.id),
+                          )
+                        }
+                      />
+                      {x.title}
+                    </label>
+                  ))}
+                  <button
+                    disabled={!checked.length}
+                    className="danger"
+                    onClick={async () => {
+                      if (
+                        confirm(
+                          "从历史中移除所选记录？照片和版本关联会保留。",
+                        ) &&
+                        (await a.update({ op: "forgetVersions", ids: checked }))
+                      )
+                        mark([]);
+                    }}
+                  >
+                    移除历史记录
+                  </button>
+                </details>
+              </>
+            )}
           </aside>
         )}
       </div>
@@ -424,13 +472,16 @@ export function Lightbox({ a }: { a: Studio }) {
             ))}
           </select>
         )}
-        {!p.deleted && (
+        {p.inspiration && !p.deleted && (
+          <button onClick={() => a.usePhoto(p)}>用于创作</button>
+        )}
+        {!p.deleted && !p.inspiration && (
           <>
             <button onClick={() => a.edit(p)}>
               <SlidersHorizontal />
               编辑
             </button>
-            {!p.original && (
+            {!p.original && !p.inspiration && (
               <>
                 <button
                   aria-label="收藏"

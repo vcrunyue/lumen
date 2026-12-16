@@ -85,10 +85,21 @@ export function GalleryGrid({ a }: { a: Studio }) {
                 <Heart fill={p.favorite ? "currentColor" : "none"} />
               </button>
             )}
+            {!p.deleted && !a.selection && (
+              <button
+                className="dots"
+                aria-label="作品菜单"
+                onClick={() => a.options(p)}
+              >
+                •••
+              </button>
+            )}
             <div className="row caption">
               <div>
                 <p title={p.title}>{p.title}</p>
-                <small>{date(p.at)}</small>
+                <small>
+                  {p.inspiration || a.album?.seriesNames?.[key] || date(p.at)}
+                </small>
               </div>
               {!a.selection && (
                 <div className="quick row">
@@ -99,7 +110,7 @@ export function GalleryGrid({ a }: { a: Studio }) {
                   >
                     <Download />
                   </button>
-                  {!p.deleted && (
+                  {!p.deleted && !p.inspiration && (
                     <button aria-label="编辑" onClick={() => a.edit(p)}>
                       <SlidersHorizontal />
                     </button>
@@ -114,7 +125,11 @@ export function GalleryGrid({ a }: { a: Studio }) {
         <div className="empty">
           {a.query || a.type
             ? "没有匹配的照片"
-            : ["上传第一张作品", "还没有收藏的作品", "回收站是空的"][a.tab]}
+            : [
+                a.section === 2 ? "上传第一张灵感参考" : "上传第一张作品",
+                "还没有收藏的作品",
+                "回收站是空的",
+              ][a.tab]}
         </div>
       )}
     </motion.section>

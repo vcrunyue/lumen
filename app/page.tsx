@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { ArrowRight } from "lucide-react";
 import { api } from "../lib/upload";
 import { useAlbum } from "../components/useAlbum";
+import { Library, Organize } from "../components/Library";
+import CreationRoom from "../components/CreationRoom";
 import { Header } from "../components/Header";
 import { FilterBar } from "../components/FilterBar";
 import { HeroBanner } from "../components/HeroBanner";
@@ -80,9 +82,16 @@ export default function Page() {
           </section>
         ) : (
           <>
-            <HeroBanner a={a} />
-            <FilterBar a={a} />
-            <GalleryGrid a={a} />
+            {a.section === 0 && <HeroBanner a={a} />}
+            <CreationRoom a={a} />
+            {a.section !== 1 && (
+              <>
+                <Library a={a} />
+                <FilterBar a={a} />
+                <GalleryGrid a={a} />
+              </>
+            )}
+            {(a.menu || a.moving) && <Organize a={a} />}
             <UploadQueue a={a} />
             {a.profile && <ProfileModal a={a} />}
             {a.active && <Lightbox a={a} key={a.active.id} />}

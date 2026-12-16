@@ -16,19 +16,21 @@ export function FilterBar({ a }: { a: Studio }) {
     <>
       <nav className="row">
         <div className="tabs row">
-          {["作品集", "我的收藏", "回收站"].map((t, i) => (
-            <button
-              key={t}
-              aria-pressed={a.tab === i}
-              onClick={() => a.switchTab(i)}
-            >
-              {t}
-              <b>{a.groups[i].length}</b>
-            </button>
-          ))}
+          {[a.section === 2 ? "全部灵感" : "作品集", "我的收藏", "回收站"].map(
+            (t, i) => (
+              <button
+                key={t}
+                aria-pressed={a.tab === i}
+                onClick={() => a.switchTab(i)}
+              >
+                {t}
+                <b>{a.groups[i].length}</b>
+              </button>
+            ),
+          )}
         </div>
         <div className="tools row">
-          {a.tab === 0 && (
+          {a.tab === 0 && a.section === 0 && (
             <div className="segments row">
               {["全部", "精修", "拼图"].map((t, i) => (
                 <button
@@ -81,7 +83,12 @@ export function FilterBar({ a }: { a: Studio }) {
       {a.selection && (
         <aside className="batch row">
           <span>已选 {n}</span>
-          {a.tab !== 2 && (
+          {a.tab !== 2 && a.section === 0 && (
+            <button disabled={!n} onClick={() => a.moveTo(true)}>
+              移动
+            </button>
+          )}
+          {a.tab !== 2 && a.section === 0 && (
             <button
               title={valid ? "拼图" : "请选择 2–9 张照片拼图"}
               onClick={() =>

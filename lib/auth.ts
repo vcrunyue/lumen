@@ -74,3 +74,9 @@ export function login(
   });
   return res;
 }
+export const worker = (r: NextRequest) =>
+  !!env.LUMEN_WORKER?.trim() &&
+  equal(
+    r.headers.get("authorization") || "",
+    "Bearer " + env.LUMEN_WORKER.trim(),
+  );
