@@ -40,8 +40,16 @@ export async function send(
         members,
       });
     } catch (e) {
-      if (i === 2 || !(e instanceof Error && "status" in e && e.status === 409))
+      if (
+        i === 2 ||
+        !(
+          e instanceof Error &&
+          "status" in e &&
+          [409, 503].includes(Number(e.status))
+        )
+      )
         throw e;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (i + 1)));
     }
   }
 }

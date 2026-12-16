@@ -69,10 +69,22 @@ export default function Page() {
     original = useRef(false);
   async function load() {
     const a = await api();
-    set(a);
+    set((prev) => (prev && prev.revision > a.revision ? prev : a));
     M(a.mock);
     if (a.pending.length) set(await api({ op: "clean" }));
   }
+  useEffect(() => {
+    if (!s || busy || profile || current || sel || ask) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible")
+        load().catch((e) => {
+          if (e.status === 401) set(null);
+          else tell("无法同步最新作品");
+        });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [s, busy, profile, current, sel, ask]);
   async function run(f: () => Promise<unknown>) {
     if (busy) return;
     wait(true);
@@ -583,16 +595,19 @@ export default function Page() {
                   </button>
                 </div>
                 <div className="flex justify-center gap-1 flex-wrap">
-                  {active.parent && (
-                    <button
-                      onClick={() => {
-                        T(0);
-                        C(active.parent!);
-                      }}
-                    >
-                      上一版
-                    </button>
-                  )}
+                  {active.parent &&
+                    photos.some(
+                      (p) => p.id === active.parent && !p.deleted,
+                    ) && (
+                      <button
+                        onClick={() => {
+                          T(0);
+                          C(active.parent!);
+                        }}
+                      >
+                        上一版
+                      </button>
+                    )}
                   <button aria-label="缩放" onClick={() => Z(!zoom)}>
                     <ZoomIn />
                   </button>

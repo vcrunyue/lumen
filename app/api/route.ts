@@ -42,7 +42,7 @@ export async function GET(r: NextRequest) {
   try {
     authorize(r);
     const q = r.nextUrl.searchParams;
-    const { state } = await load();
+    const { state } = await load(false);
     if (q.has("id")) {
       const p = state.photos.find((x) => x.id === q.get("id"));
       if (!p) throw new Problem("照片不存在", 404);

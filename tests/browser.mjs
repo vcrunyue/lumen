@@ -69,6 +69,11 @@ try {
   await click("永久删除");
   await click("确认永久删除");
   await page.getByText("回收站是空的").waitFor();
+  await click("作品集");
+  await click("选择");
+  for (let i = 0; i < 3; i++) await page.locator(".frame").nth(i).click();
+  await click("拼图");
+  await page.getByText("3 宫格", { exact: true }).waitFor();
   await click("退出");
   await page.locator("[name=user]").waitFor();
   console.log("PASS");

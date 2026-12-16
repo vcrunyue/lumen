@@ -43,16 +43,17 @@ export async function write(
     ifMatch: etag,
   });
 }
-export async function load() {
+export async function load(forWrite = true) {
   // Capture the canonical origin ETag before reading. Compressed JSON responses can have a weak ETag.
-  const metadata = mock
-    ? null
-    : await head(key).catch((e) => {
-        if (e instanceof BlobNotFoundError) return null;
-        throw e;
-      });
+  const metadata =
+    mock || !forWrite
+      ? null
+      : await head(key).catch((e) => {
+          if (e instanceof BlobNotFoundError) return null;
+          throw e;
+        });
   const r = await read(key);
-  if (!mock && Boolean(metadata) !== Boolean(r))
+  if (forWrite && !mock && Boolean(metadata) !== Boolean(r))
     throw new Problem("图库已更新，请重试", 409);
   const state: Album = r ? await new Response(r.stream).json() : empty();
   return { state, etag: metadata?.etag ?? r?.etag };
