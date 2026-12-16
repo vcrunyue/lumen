@@ -1,0 +1,7 @@
+.private
+.env*
+tests
+*.sqlite*
+node_modules
+.next
+

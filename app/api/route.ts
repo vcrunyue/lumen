@@ -1,0 +1,189 @@
+import { NextRequest, NextResponse } from "next/server";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
+import sharp from "sharp";
+import { randomUUID } from "node:crypto";
+import { authorize, login, sync } from "../../lib/auth";
+import { change, Problem } from "../../lib/model";
+import {
+  mock,
+  read,
+  load,
+  write,
+  save,
+  clean,
+  remove,
+  bytes,
+  digest,
+} from "../../lib/storage";
+export const maxDuration = 60;
+const limit = 32 * 1024 * 1024;
+const types = ["image/jpeg", "image/png", "image/webp"];
+const json = (obj: unknown, status = 200) =>
+  NextResponse.json(obj, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+const error = (e: unknown) => {
+  if (e instanceof Problem) return json({ error: e.message }, e.status);
+  console.error(e instanceof Error ? e.name : "Error");
+  return json({ error: "存储暂时不可用，请重试" }, 503);
+};
+export async function GET(r: NextRequest) {
+  try {
+    authorize(r);
+    const q = r.nextUrl.searchParams;
+    const { state } = await load();
+    if (q.has("id")) {
+      const p = state.photos.find((x) => x.id === q.get("id"));
+      if (!p) throw new Problem("照片不存在", 404);
+      const thumb = q.has("thumb");
+      const image = await read(thumb ? p.thumb : p.path);
+      if (!image) throw new Problem("文件不可用", 404);
+      const ext = thumb ? "webp" : p.path.split(".").pop();
+      return new Response(image.stream, {
+        headers: {
+          "Content-Type": "image/" + ext,
+          "Cache-Control": "private, no-store",
+          "Content-Disposition":
+            (q.has("download") ? "attachment" : "inline") +
+            '; filename="Lumen-' +
+            p.id +
+            "." +
+            ext +
+            '"',
+        },
+      });
+    }
+    return json({ ...state, mock });
+  } catch (e) {
+    return error(e);
+  }
+}
+export async function POST(r: NextRequest) {
+  try {
+    if (r.headers.get("x-lumen") !== "1") throw new Problem("无效请求", 403);
+    if (mock && r.nextUrl.searchParams.has("stage")) {
+      authorize(r);
+      const path = r.nextUrl.searchParams.get("stage")!;
+      if (
+        !/^lumen\/(profile\/originals|gallery\/photos)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
+          path,
+        )
+      )
+        throw new Problem("路径无效");
+      await write(path, Buffer.from(await r.arrayBuffer()), "image/png");
+      return json({});
+    }
+    const b = await r.json();
+    if (b.op === "login") return login(r, b.user, b.password, b.remember);
+    if (b.op === "logout") {
+      const res = json({});
+      res.cookies.delete("lumen");
+      return res;
+    }
+    authorize(r);
+    if (sync(r) && ["trash", "purge", "restore"].includes(b.op))
+      throw new Problem("请在图库操作", 403);
+    if (b.op === "ticket") {
+      if (!types.includes(b.type))
+        throw new Problem("请使用 JPEG、PNG 或 WebP");
+      const path =
+        "lumen/" +
+        (b.original ? "profile/originals/" : "gallery/photos/") +
+        randomUUID() +
+        "." +
+        b.type.slice(6);
+      return json({
+        path,
+        mock,
+        token: mock
+          ? ""
+          : await generateClientTokenFromReadWriteToken({
+              pathname: path,
+              allowedContentTypes: [b.type],
+              maximumSizeInBytes: limit,
+              validUntil: Date.now() + 600000,
+              addRandomSuffix: false,
+              allowOverwrite: false,
+            }),
+      });
+    }
+    const doc = await load(),
+      s = doc.state;
+    if (b.op === "clean") {
+      await clean();
+      return json((await load()).state);
+    }
+    if (b.op === "add") {
+      const path = String(b.path);
+      if (
+        !/^lumen\/(profile\/originals|gallery\/photos)\/[a-f0-9-]{36}\.(png|jpeg|webp)$/.test(
+          path,
+        )
+      )
+        throw new Problem("文件路径无效");
+      if (s.photos.some((p) => p.path === path)) return json(s);
+      const raw = await bytes(path),
+        hash = digest(raw);
+      if (s.deleted.includes(hash) || s.photos.some((p) => p.hash === hash)) {
+        await remove([path]);
+        throw new Problem("该照片已存在或曾被永久删除", 422);
+      }
+      const img = sharp(raw, { limitInputPixels: 60000000 });
+      let meta, small;
+      try {
+        meta = await img.metadata();
+        if (!path.endsWith("." + meta.format) || raw.length > limit)
+          throw Error();
+        small = await img
+          .rotate()
+          .resize({
+            width: 860,
+            height: 1100,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .webp({ quality: 84 })
+          .toBuffer();
+      } catch {
+        await remove([path]);
+        throw new Problem("照片格式或大小不支持");
+      }
+      const id = path.split("/").pop()!.split(".")[0];
+      const thumb = "lumen/gallery/thumbnails/" + id + ".webp";
+      if (!(await read(thumb))) await write(thumb, small, "image/webp");
+      const parent = s.photos.find((x) => x.id === b.parent);
+      const members = s.photos
+        .filter((x) => Array.isArray(b.members) && b.members.includes(x.id))
+        .map((x) => x.id);
+      s.photos.unshift({
+        id,
+        path,
+        thumb,
+        hash,
+        title: String(b.title || "未命名").slice(0, 120),
+        original: path.includes("/originals/"),
+        at: sync(r) && Date.parse(b.at) ? b.at : new Date().toISOString(),
+        favorite: !!b.favorite,
+        deleted: false,
+        parent: parent?.id,
+        series: parent?.series || String(b.series || id).slice(0, 64),
+        members,
+        width: meta.width,
+        height: meta.height,
+      });
+    } else {
+      if (b.revision !== s.revision)
+        throw new Problem("图库已更新，请核对后重试", 409);
+      change(s, b);
+    }
+    await save(doc);
+    if (b.op === "purge") {
+      await clean();
+      return json((await load()).state);
+    }
+    return json(s);
+  } catch (e) {
+    return error(e);
+  }
+}
