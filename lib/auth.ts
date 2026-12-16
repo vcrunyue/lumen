@@ -28,7 +28,11 @@ export const sync = (r: NextRequest) =>
   );
 export function authorize(r: NextRequest) {
   if (sync(r)) return;
-  if (r.method === "POST" && r.headers.get("origin") !== new URL(r.url).origin)
+  if (
+    r.method === "POST" &&
+    r.headers.get("origin") !==
+      (process.env.VERCEL ? "https://" : "http://") + r.headers.get("host")
+  )
     throw new Problem("请求来源无效", 403);
   const [expires, sig] = (r.cookies.get("lumen")?.value || "").split(".");
   if (!(Number(expires) > Date.now()) || !equal(sig || "", mac(expires)))
