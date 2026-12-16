@@ -25,7 +25,17 @@ const json = (obj: unknown, status = 200) =>
   });
 const error = (e: unknown) => {
   if (e instanceof Problem) return json({ error: e.message }, e.status);
-  console.error(e instanceof Error ? e.name : "Error");
+  console.error(
+    e instanceof Error
+      ? [
+          e.name,
+          e.message
+            .replace(/https?:\S+|[\w.=-]{24,}/g, "[private]")
+            .slice(0, 180),
+          e.stack?.split("\n")[1]?.slice(0, 125),
+        ]
+      : "Error",
+  );
   return json({ error: "存储暂时不可用，请重试" }, 503);
 };
 export async function GET(r: NextRequest) {
