@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { Studio } from "./useAlbum";
 import { api, send } from "../lib/upload";
-import { kinds, type Photo } from "../lib/model";
+import { kinds } from "../lib/model";
 import { url } from "../lib/media";
 import { busy, labels, type Queue, type Job } from "../lib/creation";
 const defaults = [45, 75, 60, 70];
@@ -35,6 +35,7 @@ export default function CreationRoom({ a }: { a: Studio }) {
     [count, quantity] = useState(1),
     [remove, mark] = useState<string[]>([]),
     [offline, fail] = useState(false);
+  const resumeOnce = useRef(true);
   const refreshed = useRef(new Set<string>());
   const file = useRef<HTMLInputElement>(null),
     token = useRef(0),
@@ -48,6 +49,7 @@ export default function CreationRoom({ a }: { a: Studio }) {
   const scene = refs.map((id) => a.inspirations.find((p) => p.id === id));
   const missing = refs.some((id, i) => id && !scene[i]);
   function resume(j?: Job) {
+    resumeOnce.current = false;
     focus(j?.thread || "");
     base(j && waiting(j) ? "" : j?.result || j?.parent || "");
     update(j?.refs || blank);
@@ -56,6 +58,7 @@ export default function CreationRoom({ a }: { a: Studio }) {
     quantity(1);
   }
   function choose(i: number, id: string) {
+    resumeOnce.current = false;
     update((prev) => prev.map((value, k) => (i === k ? id : value)));
     if (i === 1)
       tune((prev) => prev.map((v, k) => (k === 2 ? (id ? 90 : 60) : v)));
@@ -76,8 +79,9 @@ export default function CreationRoom({ a }: { a: Studio }) {
       if (token.current === id) {
         set(next);
         fail(false);
-        if (action === "submit") {
-          focus(next.thread);
+        if (action === "submit" || action === "retry") {
+          resumeOnce.current = false;
+          focus(next.thread || thread);
           base("");
           type("");
           quantity(1);
@@ -104,6 +108,17 @@ export default function CreationRoom({ a }: { a: Studio }) {
         const next: Queue = await request("list");
         if (stopped || id !== token.current) return;
         if (next.jobs.some(waiting)) delay = 6500;
+        if (resumeOnce.current) {
+          resumeOnce.current = false;
+          const pending = next.jobs.findLast(waiting);
+          if (
+            pending &&
+            !thread &&
+            !draft.current?.value &&
+            !refs.some(Boolean)
+          )
+            resume(pending);
+        }
         set(next);
         fail(false);
         const fresh = next.jobs.filter(
@@ -368,6 +383,7 @@ export default function CreationRoom({ a }: { a: Studio }) {
                 <output>{strength[i]}%</output>
               </label>
             ))}
+            <small>数值用于指导构图与风格，不代表实际相似度。</small>
             <button onClick={() => tune([45, 75, refs[1] ? 90 : 60, 70])}>
               恢复推荐值
             </button>

@@ -19,7 +19,9 @@ export function instruction({ job, profile, context }) {
     .map((id, i) =>
       id
         ? i < n
-          ? "本人身份原照"
+          ? job.sheet && i === 1
+            ? "同一人多角度原照，禁止照搬拼版"
+            : "本人身份原照"
           : [
               "已确认定妆",
               "环境与摄影",
@@ -53,27 +55,92 @@ export function instruction({ job, profile, context }) {
       : "",
   ].join("\n");
 }
-export async function generate(data, fetchInput, started) {
+// Keep the main original separate. Pack additional angles into one model input.
+export async function prepare(job, fetchInput, save) {
+  const originals = job.inputs.slice(0, -5),
+    references = job.inputs.slice(-5);
+  const sheet = originals.length > 2;
+  const single = async (id) =>
+    save(
+      await sharp(await fetchInput(id))
+        .rotate()
+        .resize({
+          width: 1280,
+          height: 1500,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 89 })
+        .toBuffer(),
+    );
+  await single(originals[0]);
+  if (sheet) {
+    const layers = [];
+    for (const id of originals.slice(1)) {
+      const index = layers.length;
+      layers.push({
+        input: await sharp(await fetchInput(id))
+          .rotate()
+          .resize(600, 720, { fit: "contain", background: "#eee" })
+          .jpeg()
+          .toBuffer(),
+        left: (index % 2) * 600,
+        top: Math.floor(index / 2) * 720,
+      });
+    }
+    await save(
+      await sharp({
+        create: {
+          width: 1200,
+          height: Math.ceil(layers.length / 2) * 720,
+          channels: 3,
+          background: "#eee",
+        },
+      })
+        .composite(layers)
+        .jpeg({ quality: 89 })
+        .toBuffer(),
+    );
+  } else if (originals[1]) await single(originals[1]);
+  for (const id of references.filter(Boolean)) await single(id);
+  return { ...job, sheet, inputs: [...originals.slice(0, 2), ...references] };
+}
+const validThread = (value) =>
+  /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+export const failureMessages = {
+  input: "未能读取或解码参考图，请检查网络和素材。",
+  launch: "未能启动 Codex，请检查本机 CLI 路径。",
+  auth: "Codex 登录失效，请在电脑重新登录。",
+  limit: "Codex 暂时限流或额度不足，请稍后再试。",
+  size: "参考图数据过大，请减少素材后再试。",
+  network: "Codex 连接中断，请核实输出再重试。",
+  skipped: "本次 Codex 未调用生图工具，请检查描述与参考图。",
+  output: "未能确认唯一成片，请核实本次输出后再重试。",
+  generation: "Codex 执行中断，请核实输出后再重试。",
+};
+function classify(message) {
+  if (/unauthorized|unauthenticated|login required|401\b/i.test(message))
+    return "auth";
+  if (/rate.limit|usage.limit|quota|429\b/i.test(message)) return "limit";
+  if (/too large|too many images|payload|413\b/i.test(message)) return "size";
+  if (
+    /stream disconnected|timed out|failed to connect|network error|connection reset/i.test(
+      message,
+    )
+  )
+    return "network";
+}
+export async function generate(data, fetchInput, started, observe = () => {}) {
   const dir = await mkdtemp(join(tmpdir(), "lumen-job-")),
     files = [];
   try {
-    for (const id of data.job.inputs.filter(Boolean)) {
+    const job = await prepare(data.job, fetchInput, async (bytes) => {
       const file = join(dir, files.length + ".jpg");
       files.push(file);
-      await writeFile(
-        file,
-        await sharp(await fetchInput(id))
-          .rotate()
-          .resize({
-            width: 1600,
-            height: 1800,
-            fit: "inside",
-            withoutEnlargement: true,
-          })
-          .jpeg({ quality: 93 })
-          .toBuffer(),
-      );
-    }
+      await writeFile(file, bytes);
+    }).catch(() => {
+      throw Error("input");
+    });
     const args = [
       "exec",
       "--skip-git-repo-check",
@@ -105,25 +172,26 @@ export async function generate(data, fetchInput, started) {
       cwd: dir,
       windowsHide: true,
       env,
-      stdio: ["pipe", "pipe", process.env.LUMEN_QA ? "pipe" : "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
       timeout: 900000,
     });
-    if (cli.stderr)
-      cli.stderr.on("data", (data) => {
-        const t = String(data);
-        if (t.match(/error|invalid|fail/i))
-          console.error(t.replace(/\S{26,}/g, "***").slice(0, 220));
-      });
+    let reason;
+    cli.stderr.on("data", (bytes) => {
+      reason = classify(String(bytes)) || reason;
+    });
     let thread,
       complete = false,
       calls = 0,
       progress;
     const exit = new Promise((resolve) => {
-      cli.on("error", () => resolve(-1));
+      cli.on("error", () => {
+        reason = "launch";
+        resolve(-1);
+      });
       cli.on("close", resolve);
     });
     cli.stdin.on("error", () => {});
-    cli.stdin.end(instruction(data));
+    cli.stdin.end(instruction({ ...data, job }));
     for await (const line of createInterface({ input: cli.stdout })) {
       let e;
       try {
@@ -131,28 +199,26 @@ export async function generate(data, fetchInput, started) {
       } catch {
         continue;
       }
-      if (process.env.LUMEN_QA)
-        console.log(
-          e.type,
-          e.item?.type,
-          e.item?.tool,
-          e.error?.message?.slice(0, 140),
-        );
-      if (e.type === "thread.started") thread = e.thread_id;
+      if (e.type === "error" || e.type === "turn.failed")
+        reason = classify(String(e.message || e.error?.message)) || reason;
+      if (e.type === "thread.started" && validThread(e.thread_id)) {
+        thread = e.thread_id;
+        observe({ thread, calls });
+      }
       if (e.type === "item.started" && e.item?.tool === "image_generation") {
         calls++;
+        observe({ thread, calls });
         if (calls === 1) progress = started().catch(() => {});
       }
       if (e.type === "turn.completed") complete = true;
     }
     await progress;
-    if (
-      (await exit) !== 0 ||
-      !complete ||
-      calls !== 1 ||
-      !/^\w{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(thread)
-    )
-      throw Error("generation");
+    const code = await exit;
+    observe({ thread, calls, code, complete, reason });
+    if (!calls) throw Error(reason || (complete ? "skipped" : "generation"));
+    if (calls !== 1 || !validThread(thread)) throw Error("output");
+    // A disconnected final text reply does not invalidate a unique, fully decodable PNG.
+
     const folder = join(
       env.CODEX_HOME || join(homedir(), ".codex"),
       "generated_images",
@@ -164,6 +230,7 @@ export async function generate(data, fetchInput, started) {
     );
     if (matches.length !== 1) throw Error("output");
     const result = await readFile(join(folder, matches[0].name));
+    await sharp(result).stats();
     if ((await sharp(result).metadata()).format !== "png")
       throw Error("output");
     return result;

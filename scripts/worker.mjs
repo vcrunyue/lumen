@@ -1,5 +1,5 @@
 import { put } from "@vercel/blob/client";
-import { generate } from "./generate.mjs";
+import { generate, failureMessages } from "./generate.mjs";
 import { fileURLToPath } from "node:url";
 import {
   readFileSync,
@@ -39,6 +39,19 @@ async function api(body, token = "", query = "", raw) {
   if (!r.ok)
     throw Object.assign(Error("http " + r.status), { status: r.status });
   return !body && !raw ? Buffer.from(await r.arrayBuffer()) : r.json();
+}
+// Retry input transfer only, before starting the CLI. Secondary angles are
+// placed into 600px cells, so the existing 860px previews retain the detail needed.
+async function input(token, id, preview) {
+  const query = "?id=" + encodeURIComponent(id);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(null, token, query + (preview ? "&thumb=1" : ""));
+    } catch (e) {
+      if (attempt >= 2 || [401, 403, 404].includes(e.status)) throw e;
+      await sleep(1200 * (attempt + 1));
+    }
+  }
 }
 async function progress(token, status, error) {
   return api({ op: "studio", action: "progress", status, error }, token);
@@ -90,19 +103,31 @@ async function tick(paused) {
   const { id, token } = data.job;
   if (!/^[a-f0-9-]{36}$/.test(id)) throw Error("job");
   let b;
+  const audit = (event) =>
+    writeFileSync(
+      file(test ? "probe-event.json" : "worker-event.json"),
+      JSON.stringify({ id, at: Date.now(), ...event }),
+    );
+  audit({ stage: "input" });
   try {
     b = await generate(
       data,
-      (x) => api(null, token, "?id=" + encodeURIComponent(x)),
+      (x) =>
+        input(
+          token,
+          x,
+          data.job.inputs.length > 7 &&
+            data.job.inputs.slice(1, -5).includes(x),
+        ),
       () => progress(token, "generating"),
+      audit,
     );
   } catch (e) {
-    if (test) console.log(e.message);
-    await progress(
-      token,
-      "failed",
-      "未能确认唯一成片。请检查 Codex 登录、额度和输出后再重试。",
-    );
+    const reason = Object.hasOwn(failureMessages, e.message)
+      ? e.message
+      : "output";
+    if (test) console.log(reason);
+    await progress(token, "failed", failureMessages[reason]);
     return true;
   }
   writeFileSync(file(id + ".png"), b);

@@ -369,6 +369,9 @@ try {
   }
   await page.getByLabel("创作描述").fill("测试写真");
   await click("生成写真");
+  await $(".jobState").waitFor();
+  await page.reload();
+  await click("创作室");
   await click("取消", $(".jobState"));
   await $(".turn").getByText("已取消").waitFor();
   await $(".sessions summary").click();
